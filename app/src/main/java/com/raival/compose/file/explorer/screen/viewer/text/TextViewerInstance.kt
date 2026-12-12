@@ -6,8 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import com.raival.compose.file.explorer.theme.GracieDarkColorScheme
+import com.raival.compose.file.explorer.theme.GracieLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -150,17 +150,9 @@ class TextViewerInstance(
 
     fun adaptCodeEditorScheme(scheme: EditorColorScheme) {
         val colorScheme = if (globalClass.isDarkTheme()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                dynamicDarkColorScheme(globalClass)
-            } else {
-                darkColorScheme()
-            }
+            GracieDarkColorScheme
         } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                dynamicLightColorScheme(globalClass)
-            } else {
-                lightColorScheme()
-            }
+            GracieLightColorScheme
         }
         scheme.apply {
             setColor(

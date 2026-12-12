@@ -55,6 +55,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.coroutineScope
+import kotlin.math.max
+import kotlin.math.min
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.raival.compose.file.explorer.App.Companion.globalClass
@@ -186,7 +197,7 @@ fun FilesListColumns(tab: FilesTab) {
     val highlightColor = colorScheme.primary.copy(alpha = 0.05f)
 
     LazyVerticalGrid(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().longPressDragSelect(tab),
         state = tab.activeListState,
         columns = GridCells.Fixed(tab.viewConfig.columnCount),
     ) {
@@ -196,7 +207,7 @@ fun FilesListColumns(tab: FilesTab) {
         ) { index, item ->
             val currentItemPath = item.uniquePath
             val isAlreadySelected = tab.selectedFiles.containsKey(currentItemPath)
-            var isSelectedItem by remember(isAlreadySelected) { mutableStateOf(isAlreadySelected) }
+            var isSelectedItem by remember(isAlreadySelected, tab.selectionVersion) { mutableStateOf(isAlreadySelected) }
             ColumnFileItem(
                 item = item,
                 index = index,
@@ -222,7 +233,7 @@ fun FilesListGrid(tab: FilesTab) {
     LazyVerticalGrid(
         state = tab.activeListState,
         columns = GridCells.Fixed(tab.viewConfig.columnCount),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize().longPressDragSelect(tab)
     ) {
         itemsIndexed(
             tab.activeFolderContent,
@@ -230,7 +241,7 @@ fun FilesListGrid(tab: FilesTab) {
         ) { index, item ->
             val currentItemPath = item.uniquePath
             val isAlreadySelected = tab.selectedFiles.containsKey(currentItemPath)
-            var isSelectedItem by remember(isAlreadySelected) { mutableStateOf(isAlreadySelected) }
+            var isSelectedItem by remember(isAlreadySelected, tab.selectionVersion) { mutableStateOf(isAlreadySelected) }
             GridFileItem(
                 itemPath = currentItemPath,
                 isSelected = isSelectedItem,
@@ -298,9 +309,7 @@ private fun ColumnFileItem(
                         }
                     }
                 },
-                onLongClick = {
-                    handleLongClick(tab, currentItemPath, item, index)
-                }
+                onLongClick = { }
             )
     ) {
         Space(size = getFileListSpace(tab.activeFolder).dp)
@@ -314,7 +323,7 @@ private fun ColumnFileItem(
                 size = getFileListIconSize(tab.activeFolder).dp,
                 viewConfigs = viewConfigs,
                 onClick = { toggleSelection() },
-                onLongClick = { handleLongClick(tab, currentItemPath, item, index) }
+                onLongClick = { }
             )
 
             Space(size = 8.dp)
@@ -396,9 +405,7 @@ private fun GridFileItem(
                         }
                     }
                 },
-                onLongClick = {
-                    handleLongClick(tab, itemPath, item, index)
-                }
+                onLongClick = { }
             )
             .background(
                 color = if (isSelected) {
@@ -437,9 +444,7 @@ private fun GridFileItem(
                         }
                     },
                     viewConfigs = viewConfigs,
-                    onLongClick = {
-                        handleLongClick(tab, itemPath, item, index)
-                    }
+                    onLongClick = { }
                 )
                 if (isSelected) {
                     Box(
@@ -644,3 +649,132 @@ private fun handleLongClick(
     tab.lastSelectedFileIndex = index
     tab.quickReloadFiles()
 }
+
+/** Índice del archivo que está bajo el dedo (null si el dedo no está sobre ninguno). */
+private fun itemIndexAt(state: LazyGridState, pos: Offset): Int? {
+    val x = pos.x.toInt()
+    val y = pos.y.toInt()
+    return state.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+        x >= info.offset.x && x < info.offset.x + info.size.width &&
+                y >= info.offset.y && y < info.offset.y + info.size.height
+    }?.index
+}
+
+/**
+ * Mantener presionado en CUALQUIER parte de un archivo y deslizar (abajo o arriba) selecciona
+ * todos los archivos que se cruzan. Si se suelta sin deslizar, hace lo de siempre (handleLongClick).
+ * Cerca del borde de la lista se desplaza sola para seguir seleccionando.
+ */
+private fun Modifier.longPressDragSelect(tab: FilesTab): Modifier =
+    pointerInput(tab) {
+        var dragging = false
+        var autoScrollSpeed = 0f
+        var lastPos = Offset.Zero
+        var updateSelection: (Offset) -> Unit = { }
+
+        coroutineScope {
+            launch {
+                while (true) {
+                    withFrameNanos { }
+                    if (dragging && autoScrollSpeed != 0f) {
+                        tab.activeListState.scrollBy(autoScrollSpeed)
+                        updateSelection(lastPos)
+                    }
+                }
+            }
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val anchor = itemIndexAt(tab.activeListState, down.position)
+                    ?: return@awaitEachGesture
+                val anchorItem = tab.activeFolderContent.getOrNull(anchor)
+                    ?: return@awaitEachGesture
+                val slop = viewConfiguration.touchSlop
+
+                // 1) Esperar la pulsación larga sin mover el dedo. Si se mueve o se suelta antes, es un
+                //    toque o un scroll normal y no se toca nada.
+                val timedOut = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed || (change.position - down.position).getDistance() > slop) break
+                    }
+                } == null
+                if (!timedOut) return@awaitEachGesture
+
+                // 2) Pulsación larga hecha: soltar = menú de siempre; deslizar = seleccionar varios
+                val originalSelection = tab.selectedFiles.keys.toSet()
+                val selectMode = !originalSelection.contains(anchorItem.uniquePath)
+                var started = false
+                var lo = anchor
+                var hi = anchor
+
+                fun applyIndex(i: Int, select: Boolean) {
+                    val c = tab.activeFolderContent.getOrNull(i) ?: return
+                    if (select) tab.selectedFiles[c.uniquePath] = c else tab.selectedFiles.remove(c.uniquePath)
+                }
+
+                updateSelection = update@{ pos ->
+                    val idx = itemIndexAt(tab.activeListState, pos) ?: return@update
+                    val newLo = min(anchor, idx)
+                    val newHi = max(anchor, idx)
+                    if (newLo == lo && newHi == hi) return@update
+                    // Lo que sale del rango vuelve a como estaba antes de deslizar
+                    for (i in lo..hi) {
+                        if (i < newLo || i > newHi) {
+                            val c = tab.activeFolderContent.getOrNull(i) ?: continue
+                            applyIndex(i, originalSelection.contains(c.uniquePath))
+                        }
+                    }
+                    for (i in newLo..newHi) applyIndex(i, selectMode)
+                    lo = newLo
+                    hi = newHi
+                    tab.lastSelectedFileIndex = idx
+                    tab.selectionVersion++
+                    tab.onSelectionChange()
+                }
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                        if (!change.pressed) {
+                            if (!started) {
+                                change.consume()
+                                handleLongClick(tab, anchorItem.uniquePath, anchorItem, anchor)
+                            }
+                            break
+                        }
+
+                        if (!started && (change.position - down.position).getDistance() > slop) {
+                            started = true
+                            dragging = true
+                            applyIndex(anchor, selectMode)
+                            tab.lastSelectedFileIndex = anchor
+                            tab.selectionVersion++
+                            tab.onSelectionChange()
+                        }
+
+                        if (started) {
+                            change.consume()
+                            lastPos = change.position
+                            updateSelection(lastPos)
+
+                            val edge = 72.dp.toPx()
+                            val y = change.position.y
+                            autoScrollSpeed = when {
+                                y < edge -> -((edge - y) / edge).coerceIn(0f, 1f) * 40f
+                                y > size.height - edge -> ((y - (size.height - edge)) / edge).coerceIn(0f, 1f) * 40f
+                                else -> 0f
+                            }
+                        }
+                    }
+                } finally {
+                    dragging = false
+                    autoScrollSpeed = 0f
+                    updateSelection = { }
+                }
+            }
+        }
+    }

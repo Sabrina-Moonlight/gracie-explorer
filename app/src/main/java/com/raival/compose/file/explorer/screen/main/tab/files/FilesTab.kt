@@ -10,6 +10,7 @@ import android.os.Environment
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -77,6 +78,8 @@ class FilesTab(
     val highlightedFiles = arrayListOf<String>()
     val selectedFiles = linkedMapOf<String, ContentHolder>()
     var lastSelectedFileIndex = -1
+    // Sube cada vez que la selección cambia por deslizamiento, para repintar los archivos visibles
+    var selectionVersion by mutableIntStateOf(0)
 
     var currentPathSegments by mutableStateOf(listOf<ContentHolder>())
     var highlightedPathSegment by mutableStateOf(activeFolder)
