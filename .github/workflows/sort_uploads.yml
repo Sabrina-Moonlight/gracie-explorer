@@ -6,6 +6,7 @@ name: Sort Uploads
 # Si hay un ZIP en "0-sort-uploads", lo abre y copia su contenido al repositorio: los archivos nuevos se colocan
 #    y los que ya existen se PISAN con la versión del ZIP (se salta .github/workflows, que GitHub no deja tocar a un robot).
 #    Dentro del ZIP puede ir un ROUTES.txt (Nombre.ext = ruta/completa/Nombre.ext) y un DELETE.txt.
+# Los archivos .md sueltos en "0-sort-uploads" (listas/planes que se suben junto al ZIP) se omiten: no se mueven y no dan error.
 # Si hay un "0-sort-uploads/DELETE.txt" (una ruta por línea), borra esos archivos del repositorio.
 on:
   push:
@@ -98,6 +99,8 @@ jobs:
             while IFS= read -r -d '' rel; do
               rel=${rel#./}
               case "$rel" in ROUTES.txt|DELETE.txt|NOTICE|LICENSE|*.keystore|*.jks|"$INBOX"/*|.git/*|.github/*) continue;; esac
+              # Una lista/plan (.md) que venga dentro del ZIP tampoco es error: se omite
+              case "$rel" in *lista*.md|PLAN_GRACIE.md) echo "- \`$rel\` (en \`$zname\`): lista/plan (.md), omitido a propósito." >> /tmp/informe.md; continue;; esac
               dest=""
               case "$rel" in
                 */*) dest="$rel" ;;
@@ -152,6 +155,11 @@ jobs:
             [ -f "$f" ] || continue
             name=$(basename "$f")
             case "$name" in PLACEHOLDER.md|ROUTES.txt|DELETE.txt|*.zip) continue;; esac
+            # Las listas/planes (.md) se suben junto a los ZIP solo para guardarlas: se omiten, no son error
+            case "$name" in *.md)
+              echo "- \`$name\`: lista/plan (.md), omitido a propósito. No se mueve ni da error." >> /tmp/informe.md
+              continue;;
+            esac
 
             dest=""
             # 1) Ruta indicada a mano en ROUTES.txt (formato: Nombre.kt = ruta/completa/Nombre.kt)
