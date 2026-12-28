@@ -420,4 +420,7 @@
     <string name="close_tab_on_back_nav">Navegación hacia atrás para cerrar pestañas</string>
     <string name="remember_last_session">Recordar última sesión</string>
     <string name="confirm_before_exit">Confirmar antes de salir de la aplicación</string>
+    <string name="manage_media_title">Permiso para la papelera</string>
+    <string name="manage_media_message">Para enviar fotos y videos a la papelera del sistema sin avisos, permite que esta app administre archivos multimedia.</string>
+    <string name="not_now">Ahora no</string>
 </resources>

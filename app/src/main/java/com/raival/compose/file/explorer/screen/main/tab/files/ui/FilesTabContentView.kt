@@ -23,7 +23,6 @@ import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.RenameDi
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.SearchDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskConflictDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskPanel
-import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskRunningDialog
 
 @Composable
 fun ColumnScope.FilesTabContentView(tab: FilesTab) {
@@ -129,8 +128,6 @@ fun Dialogs(tab: FilesTab) {
         tab = tab,
         onDismissRequest = { tab.toggleImportPrefsDialog(null) }
     )
-
-    TaskRunningDialog()
 
     TaskConflictDialog()
 }

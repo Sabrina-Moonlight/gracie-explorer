@@ -103,9 +103,16 @@ class CompressTask(
 
         progressMonitor.apply {
             totalContent = pendingContent.size
-            processName = globalClass.getString(R.string.compressing)
-            progress = 0.1f
+            processName = globalClass.resources.getString(R.string.counting_files)
+            progress = -1f
         }
+
+        // Progress goes by size, so a single big folder or file moves the bar too
+        val sizes = pendingContent.map { File(it.content.uniquePath).totalBytes() }
+        val totalBytes = sizes.sum()
+        var doneBytes = 0L
+
+        progressMonitor.processName = globalClass.getString(R.string.compressing)
 
         try {
             // Check abortion before starting compression
@@ -122,20 +129,27 @@ class CompressTask(
                     }
 
                     if (itemToCompress.status == TaskContentStatus.PENDING) {
-                        val progressPercent =
-                            0.1f + (0.9f * (index.toFloat() / pendingContent.size))
-
                         progressMonitor.apply {
                             contentName = itemToCompress.content.displayName
                             remainingContent = pendingContent.size - (index + 1)
-                            progress = progressPercent
+                            progress = if (totalBytes > 0) doneBytes.toFloat() / totalBytes
+                            else index.toFloat() / pendingContent.size
                         }
 
                         try {
-                            if (itemToCompress.content.isFolder) {
-                                addFolderToZip(zipOut, itemToCompress.content)
-                            } else {
-                                addFileToZip(zipOut, itemToCompress.content)
+                            zipOut.trackProgress({ fraction, fileName ->
+                                if (totalBytes > 0) {
+                                    progressMonitor.progress =
+                                        ((doneBytes + fraction * sizes[index]) / totalBytes)
+                                            .coerceAtMost(1f)
+                                }
+                                fileName?.let { progressMonitor.contentName = File(it).name }
+                            }) {
+                                if (itemToCompress.content.isFolder) {
+                                    addFolderToZip(this, itemToCompress.content)
+                                } else {
+                                    addFileToZip(this, itemToCompress.content)
+                                }
                             }
                             itemToCompress.status = TaskContentStatus.SUCCESS
                         } catch (e: Exception) {
@@ -149,6 +163,7 @@ class CompressTask(
                             return
                         }
                     }
+                    doneBytes += sizes[index]
                 }
             }
         } catch (e: Exception) {

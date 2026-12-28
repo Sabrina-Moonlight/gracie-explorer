@@ -14,6 +14,12 @@ import java.io.File
  * Con el permiso "Administración de medios" (MANAGE_MEDIA) el sistema no pide confirmación.
  */
 object SystemTrash {
+    /** Lo que la Galería enseña en su papelera. Lo demás quedaría oculto en la de Android. */
+    private val visibleInGallery = setOf(
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif",
+        "mp4", "m4v", "mov", "mkv", "webm", "3gp", "avi"
+    )
+
     /** Android 12 o más: es cuando existe el permiso que quita el aviso. */
     fun isSupported() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -21,6 +27,10 @@ object SystemTrash {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
         return runCatching { MediaStore.canManageMedia(globalClass) }.getOrDefault(false)
     }
+
+    /** Falta el permiso y entre estos hay alguna foto o video que iría a la papelera de Android. */
+    fun needsPermissionFor(files: List<File>) = isSupported() && !hasPermission() &&
+            files.any { it.isFile && it.extension.lowercase() in visibleInGallery }
 
     /** Abre la pantalla de ajustes donde se concede "Administración de medios". */
     fun requestPermission() {
@@ -35,18 +45,27 @@ object SystemTrash {
         }
     }
 
-    /** true si el archivo quedó en la papelera del sistema. Carpetas y archivos sin indexar dan false. */
+    /**
+     * true si la foto o video quedó en la papelera del sistema. Carpetas, otros archivos y los que
+     * Android no indexa como foto o video (carpetas con .nomedia) dan false.
+     */
     fun trash(file: File): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        if (!file.isFile || !hasPermission()) return false
+        if (!file.isFile || file.extension.lowercase() !in visibleInGallery) return false
+        if (!hasPermission()) return false
         return runCatching {
             val resolver = globalClass.contentResolver
             val collection = MediaStore.Files.getContentUri("external")
             val id = resolver.query(
                 collection,
                 arrayOf(MediaStore.Files.FileColumns._ID),
-                "${MediaStore.Files.FileColumns.DATA} = ?",
-                arrayOf(file.absolutePath),
+                "${MediaStore.Files.FileColumns.DATA} = ? AND " +
+                        "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+                arrayOf(
+                    file.absolutePath,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+                ),
                 null
             )?.use { if (it.moveToFirst()) it.getLong(0) else null } ?: return false
             val uri = android.content.ContentUris.withAppendedId(collection, id)

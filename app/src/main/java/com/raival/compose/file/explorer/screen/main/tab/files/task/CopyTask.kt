@@ -13,6 +13,7 @@ import com.raival.compose.file.explorer.screen.main.tab.files.holder.ContentHold
 import com.raival.compose.file.explorer.screen.main.tab.files.holder.LocalFileHolder
 import com.raival.compose.file.explorer.screen.main.tab.files.holder.ZipFileHolder
 import com.raival.compose.file.explorer.screen.main.tab.files.misc.FileMimeType.apkFileType
+import com.raival.compose.file.explorer.screen.main.tab.files.zip.model.ZipNode
 import com.reandroid.archive.ZipAlign
 import kotlinx.coroutines.runBlocking
 import net.lingala.zip4j.ZipFile
@@ -256,12 +257,52 @@ class CopyTask(
         }
     }
 
+    // Progress goes by size; when nothing has any (empty files and folders), by item count
+    private var totalBytes = 0L
+    private var doneBytes = 0L
+    private var itemStartBytes = 0L
+
+    private fun sizeOf(item: TaskContentItem): Long = when (val content = item.content) {
+        is LocalFileHolder -> if (content.file.isFile) content.file.length() else 0L
+        is ZipFileHolder -> if (content.node.isDirectory) 0L else content.node.size.coerceAtLeast(0L)
+        else -> 0L
+    }
+
+    private fun startByteProgress() {
+        totalBytes = 0L
+        doneBytes = 0L
+        pendingFiles.forEach { item ->
+            // A moved file is gone from its old place when the task resumes: it simply adds nothing
+            val size = sizeOf(item)
+            totalBytes += size
+            if (item.status isNot TaskContentStatus.PENDING
+                && item.status isNot TaskContentStatus.REPLACE
+                && item.status isNot TaskContentStatus.CONFLICT
+            ) {
+                doneBytes += size
+            }
+        }
+    }
+
     private fun updateProgress(index: Int, itemName: String) {
+        itemStartBytes = doneBytes
         progressMonitor.apply {
             contentName = itemName
             remainingContent = pendingFiles.size - (index + 1)
-            progress = (index + 1f) / pendingFiles.size
+            progress = if (totalBytes > 0) byteFraction() else index.toFloat() / pendingFiles.size
         }
+    }
+
+    private fun byteFraction() = (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+
+    private fun addBytes(count: Long) {
+        doneBytes += count
+        if (totalBytes > 0) progressMonitor.progress = byteFraction()
+    }
+
+    private fun finishItem(size: Long) {
+        doneBytes = itemStartBytes + size
+        if (totalBytes > 0) progressMonitor.progress = byteFraction()
     }
 
     private fun handleConflict(item: TaskContentItem): Boolean {
@@ -329,36 +370,49 @@ class CopyTask(
 
     private fun deleteZipSources(sample: ZipFileHolder) {
         try {
-            ZipFile(sample.zipTree.source.file).use { zipFile ->
-                val successfulPaths = pendingFiles
-                    .filter { it.status == TaskContentStatus.SUCCESS }
-                    .map { (it.content as ZipFileHolder).node.path }
+            val moved = pendingFiles
+                .filter { it.status == TaskContentStatus.SUCCESS }
+                .map { (it.content as ZipFileHolder).node.path }
 
-                progressMonitor.apply {
-                    totalContent = successfulPaths.size
-                    remainingContent = 0
-                    contentName = emptyString
-                    progress = -1f
-                }
-
-                if (successfulPaths.isNotEmpty()) {
-                    zipFile.removeFiles(successfulPaths)
-                }
-
-                // Remove empty directories
-                sourceFiles.forEach { src ->
-                    val zipSrc = src as ZipFileHolder
-                    val hasFiles = zipSrc.node.listFilesAndEmptyDirs().any { !it.isDirectory }
-                    if (!hasFiles) {
-                        zipFile.removeFile(zipSrc.node.path)
+            // A folder whose content moved completely goes too, with its own folder entries
+            val emptiedFolders = sourceFiles.map { (it as ZipFileHolder).node }
+                .filter { folder ->
+                    folder.isDirectory && pendingFiles.none {
+                        val path = (it.content as ZipFileHolder).node.path
+                        it.status != TaskContentStatus.SUCCESS &&
+                                (path == folder.path || path.startsWith("${folder.path}/"))
                     }
                 }
+                .flatMap { folder -> folder.folderPaths() }
+
+            // Exact paths only: what was just pasted inside one of these folders must stay
+            val targets = (moved + emptiedFolders).distinct().map { it to false }
+            if (targets.isEmpty()) return
+
+            progressMonitor.apply {
+                totalContent = moved.size
+                remainingContent = 0
+                contentName = emptyString
+                progress = -1f
+            }
+
+            removeZipEntries(
+                zip = sample.zipTree.source.file,
+                targets = targets,
+                isCancelled = { aborted }
+            ) { fraction, name ->
+                progressMonitor.contentName = name
+                progressMonitor.progress = fraction
             }
         } catch (e: Exception) {
+            if (aborted) progressMonitor.status = TaskStatus.PAUSED
             logger.logError(e)
             // Don't fail the entire task if deletion fails
         }
     }
+
+    private fun ZipNode.folderPaths(): List<String> =
+        listOf(path) + children.filter { it.isDirectory }.flatMap { it.folderPaths() }
 
     // Specialized copy methods
 
@@ -368,6 +422,7 @@ class CopyTask(
 
         if (progressMonitor.status == TaskStatus.FAILED) return
 
+        startByteProgress()
         progressMonitor.apply {
             totalContent = pendingFiles.size
             processName = if (deleteSourceFiles)
@@ -392,6 +447,7 @@ class CopyTask(
             val destinationFile = File(destinationHolder.file, item.relativePath)
 
             updateProgress(index, sourceFile.name)
+            val size = sizeOf(item)
 
             if (item.status == TaskContentStatus.CONFLICT && !handleConflict(item)) {
                 return
@@ -421,6 +477,7 @@ class CopyTask(
                 else -> { /* Already handled */
                 }
             }
+            finishItem(size)
         }
     }
 
@@ -431,14 +488,7 @@ class CopyTask(
                 if (deleteSourceFiles) {
                     if (!canPerformAtomicFileMove) {
                         // Fallback to copy only - deletion will be handled by performSourceDeletion()
-                        Files.copy(
-                            source.toPath(),
-                            destination.toPath(),
-                            *buildList {
-                                add(StandardCopyOption.COPY_ATTRIBUTES)
-                                if (overwrite) add(StandardCopyOption.REPLACE_EXISTING)
-                            }.toTypedArray()
-                        )
+                        source.copyWithProgress(destination, overwrite, ::addBytes)
                     } else {
                         try {
                             // Try atomic move first (faster when supported)
@@ -452,19 +502,12 @@ class CopyTask(
                             )
                         } catch (_: AtomicMoveNotSupportedException) {
                             // Fallback to copy only - deletion will be handled by performSourceDeletion()
-                            Files.copy(
-                                source.toPath(),
-                                destination.toPath(),
-                                *buildList {
-                                    add(StandardCopyOption.COPY_ATTRIBUTES)
-                                    if (overwrite) add(StandardCopyOption.REPLACE_EXISTING)
-                                }.toTypedArray()
-                            )
+                            source.copyWithProgress(destination, overwrite, ::addBytes)
                             canPerformAtomicFileMove = false
                         }
                     }
                 } else {
-                    source.copyTo(destination, overwrite)
+                    source.copyWithProgress(destination, overwrite, ::addBytes)
                 }
             } else {
                 destination.mkdirs() || destination.exists()
@@ -482,6 +525,7 @@ class CopyTask(
 
         if (progressMonitor.status == TaskStatus.FAILED) return
 
+        startByteProgress()
         progressMonitor.apply {
             totalContent = pendingFiles.size
             processName = if (deleteSourceFiles)
@@ -505,6 +549,7 @@ class CopyTask(
                     }
 
                     updateProgress(index, item.content.displayName)
+                    val size = sizeOf(item)
 
                     if (item.status == TaskContentStatus.CONFLICT && !handleConflict(item)) {
                         return
@@ -539,6 +584,7 @@ class CopyTask(
                         else -> { /* Already handled */
                         }
                     }
+                    finishItem(size)
                 }
             }
         } catch (e: Exception) {
@@ -559,10 +605,18 @@ class CopyTask(
                 fileNameInZip = targetPath
             }
 
-            if (sourceFile.isFile) {
-                zipFile.addFile(sourceFile, params)
-            } else {
-                zipFile.addFolder(sourceFile, params)
+            val size = sizeOf(item)
+            zipFile.trackProgress({ fraction, _ ->
+                if (totalBytes > 0) {
+                    doneBytes = itemStartBytes + (fraction * size).toLong()
+                    progressMonitor.progress = byteFraction()
+                }
+            }) {
+                if (sourceFile.isFile) {
+                    addFile(sourceFile, params)
+                } else {
+                    addFolder(sourceFile, params)
+                }
             }
             true
         } catch (e: Exception) {
@@ -577,6 +631,7 @@ class CopyTask(
 
         if (progressMonitor.status == TaskStatus.FAILED) return
 
+        startByteProgress()
         progressMonitor.apply {
             totalContent = pendingFiles.size
             processName = globalClass.resources.getString(R.string.extracting)
@@ -602,6 +657,7 @@ class CopyTask(
                     val destinationFile = File(destinationHolder.uniquePath, item.relativePath)
 
                     updateProgress(index, sourceHolder.displayName)
+                    val size = sizeOf(item)
 
                     if (item.status == TaskContentStatus.CONFLICT && !handleConflict(item)) {
                         return
@@ -627,6 +683,7 @@ class CopyTask(
                         else -> { /* Already handled */
                         }
                     }
+                    finishItem(size)
                 }
             }
         } catch (e: Exception) {
@@ -648,7 +705,7 @@ class CopyTask(
                 sourceZip.getInputStream(sourceZip.getFileHeader(sourceHolder.node.path))
                     .use { input ->
                         destinationFile.outputStream().use { output ->
-                            input.copyTo(output)
+                            input.copyCounting(output, ::addBytes)
                         }
                     }
             } else {
@@ -667,6 +724,7 @@ class CopyTask(
 
         if (progressMonitor.status == TaskStatus.FAILED) return
 
+        startByteProgress()
         progressMonitor.apply {
             totalContent = pendingFiles.size
             processName = if (deleteSourceFiles)
@@ -676,6 +734,7 @@ class CopyTask(
 
         val sourceFile = (sourceFiles.first() as ZipFileHolder).zipTree.source.file
         val destFile = destinationHolder.zipTree.source.file
+        val isSameZip = sourceFile.canonicalPath == destFile.canonicalPath
 
         try {
             ZipFile(sourceFile).use { sourceZip ->
@@ -694,6 +753,7 @@ class CopyTask(
                         }
 
                         updateProgress(index, item.content.displayName)
+                        val size = sizeOf(item)
 
                         if (item.status == TaskContentStatus.CONFLICT && !handleConflict(item)
                         ) {
@@ -723,8 +783,17 @@ class CopyTask(
 
                         when (item.status) {
                             TaskContentStatus.PENDING, TaskContentStatus.REPLACE -> {
+                                // Within one zip, writing moves entries around: what was read
+                                // before is out of date, so the source is opened again
+                                val copied = if (isSameZip) {
+                                    ZipFile(sourceFile).use { fresh ->
+                                        copyZipEntry(fresh, destZip, item, targetPath)
+                                    }
+                                } else {
+                                    copyZipEntry(sourceZip, destZip, item, targetPath)
+                                }
                                 item.status =
-                                    if (copyZipEntry(sourceZip, destZip, item, targetPath)) {
+                                    if (copied) {
                                         TaskContentStatus.SUCCESS
                                     } else {
                                         TaskContentStatus.FAILED
@@ -734,6 +803,7 @@ class CopyTask(
                             else -> { /* Already handled */
                             }
                         }
+                        finishItem(size)
                     }
                 }
             }
@@ -758,7 +828,7 @@ class CopyTask(
             if (sourceHolder.isFile()) {
                 sourceZip.getInputStream(sourceZip.getFileHeader(sourceHolder.node.path))
                     .use { input ->
-                        destZip.addStream(input, params)
+                        destZip.addStream(CountingInputStream(input, ::addBytes), params)
                     }
             } else {
                 destZip.addStream(ByteArrayInputStream(ByteArray(0)), params)

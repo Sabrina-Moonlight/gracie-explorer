@@ -89,7 +89,7 @@ class ApksMergeTask(
 
         progressMonitor.apply {
             processName = globalClass.resources.getString(R.string.merging)
-            progress = 0.1f
+            progress = -1f
         }
 
         // Check abortion before merging
@@ -112,7 +112,7 @@ class ApksMergeTask(
         if (mergedFile != null && parameters!!.autoSign) {
             progressMonitor.apply {
                 processName = globalClass.resources.getString(R.string.signing)
-                progress = 0.7f
+                progress = -1f
             }
 
             // Check abortion before signing
@@ -155,7 +155,7 @@ class ApksMergeTask(
         }
 
         progressMonitor.apply {
-            progress = 0.3f
+            progress = -1f
         }
 
         val options = MergerOptions().apply {
@@ -173,7 +173,7 @@ class ApksMergeTask(
             Merger(options).runCommand()
 
             progressMonitor.apply {
-                progress = 0.6f
+                progress = -1f
             }
         } catch (e: Exception) {
             logger.logError(e)
@@ -212,7 +212,7 @@ class ApksMergeTask(
         )
 
         progressMonitor.apply {
-            progress = 0.8f
+            progress = -1f
         }
 
         try {
@@ -238,7 +238,7 @@ class ApksMergeTask(
 
             progressMonitor.apply {
                 processName = globalClass.getString(R.string.signing)
-                progress = 0.9f
+                progress = -1f
             }
 
             // Check abortion before signing

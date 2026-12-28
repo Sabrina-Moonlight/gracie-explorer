@@ -55,52 +55,74 @@ fun DeleteConfirmationDialog(
 
         val bottomOptionsBarState = tab.bottomOptionsBarState.collectAsState()
 
+        var askPermission by remember {
+            mutableStateOf(false)
+        }
+
+        fun delete() {
+            onDismissRequest()
+            tab.unselectAllFiles()
+            if (showRememberChoice && rememberChoice) {
+                preferencesManager.moveToRecycleBin =
+                    moveToRecycleBin
+            }
+            tab.scope.launch {
+                if (!bottomOptionsBarState.value.showEmptyRecycleBinButton && moveToRecycleBin) {
+                    // Primero la papelera del sistema; lo que no se pueda va a la papelera propia
+                    val leftovers = withContext(Dispatchers.IO) {
+                        targetFiles.filterNot { it is LocalFileHolder && SystemTrash.trash(it.file) }
+                    }
+                    if (leftovers.size < targetFiles.size) tab.reloadFiles()
+                    if (leftovers.isNotEmpty()) {
+                        globalClass.recycleBinDir.createSubFolder(
+                            System.currentTimeMillis().toString()
+                        ) { newDir ->
+                            if (newDir != null) {
+                                globalClass.taskManager.addTaskAndRun(
+                                    CopyTask(leftovers, true),
+                                    CopyTaskParameters(
+                                        newDir
+                                    )
+                                )
+                            } else {
+                                globalClass.showMsg(globalClass.getString(R.string.unable_to_move_to_recycle_bin))
+                            }
+                        }
+                    }
+                } else {
+                    globalClass.taskManager.addTaskAndRun(
+                        DeleteTask(targetFiles),
+                        DeleteTaskParameters()
+                    )
+                }
+            }
+        }
+
+        if (askPermission) {
+            ManageMediaDialog(
+                onGrant = {
+                    // Back to the confirmation: confirming again uses the permission
+                    askPermission = false
+                    SystemTrash.requestPermission()
+                },
+                onSkip = { delete() },
+                onDismissRequest = { askPermission = false }
+            )
+            return
+        }
+
         AlertDialog(
             onDismissRequest = { onDismissRequest() },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDismissRequest()
-                        tab.unselectAllFiles()
-                        if (showRememberChoice && rememberChoice) {
-                            preferencesManager.moveToRecycleBin =
-                                moveToRecycleBin
-                        }
-                        tab.scope.launch {
-                            if (!bottomOptionsBarState.value.showEmptyRecycleBinButton && moveToRecycleBin) {
-                                // Primero la papelera del sistema; lo que no se pueda va a la papelera propia
-                                if (SystemTrash.isSupported() && !SystemTrash.hasPermission() &&
-                                    !preferencesManager.askedManageMediaPermission
-                                ) {
-                                    preferencesManager.askedManageMediaPermission = true
-                                    SystemTrash.requestPermission()
-                                }
-                                val leftovers = withContext(Dispatchers.IO) {
-                                    targetFiles.filterNot { it is LocalFileHolder && SystemTrash.trash(it.file) }
-                                }
-                                if (leftovers.size < targetFiles.size) tab.reloadFiles()
-                                if (leftovers.isNotEmpty()) {
-                                    globalClass.recycleBinDir.createSubFolder(
-                                        System.currentTimeMillis().toString()
-                                    ) { newDir ->
-                                        if (newDir != null) {
-                                            globalClass.taskManager.addTaskAndRun(
-                                                CopyTask(leftovers, true),
-                                                CopyTaskParameters(
-                                                    newDir
-                                                )
-                                            )
-                                        } else {
-                                            globalClass.showMsg(globalClass.getString(R.string.unable_to_move_to_recycle_bin))
-                                        }
-                                    }
-                                }
-                            } else {
-                                globalClass.taskManager.addTaskAndRun(
-                                    DeleteTask(targetFiles),
-                                    DeleteTaskParameters()
-                                )
-                            }
+                        val toTrash = moveToRecycleBin &&
+                                !bottomOptionsBarState.value.showEmptyRecycleBinButton
+                        val localFiles = targetFiles.filterIsInstance<LocalFileHolder>().map { it.file }
+                        if (toTrash && SystemTrash.needsPermissionFor(localFiles)) {
+                            askPermission = true
+                        } else {
+                            delete()
                         }
                     }
                 ) { Text(stringResource(R.string.confirm)) }

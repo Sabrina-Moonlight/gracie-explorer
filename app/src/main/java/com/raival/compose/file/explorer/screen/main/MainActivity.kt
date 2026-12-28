@@ -1,6 +1,9 @@
 package com.raival.compose.file.explorer.screen.main
 
 import android.os.Bundle
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.raival.compose.file.explorer.common.SystemTrash
+import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.ManageMediaDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,6 +53,7 @@ import com.raival.compose.file.explorer.screen.main.tab.files.holder.LocalFileHo
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.FilesTabContentView
 import com.raival.compose.file.explorer.screen.main.tab.home.HomeTab
 import com.raival.compose.file.explorer.screen.main.tab.home.ui.HomeTabContentView
+import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskRunningDialog
 import com.raival.compose.file.explorer.screen.main.ui.JumpToPathDialog
 import com.raival.compose.file.explorer.screen.main.ui.SaveTextEditorFilesDialog
 import com.raival.compose.file.explorer.screen.main.ui.StartupTabsSettingsScreen
@@ -118,6 +122,23 @@ class MainActivity : BaseActivity() {
                                 mainActivityManager.loadStartupTabs()
                             }
                         }
+                    }
+
+                    TaskRunningDialog()
+
+                    // Asked on every start while missing; "not now" holds until the app is reopened
+                    var askManageMedia by rememberSaveable {
+                        mutableStateOf(SystemTrash.isSupported() && !SystemTrash.hasPermission())
+                    }
+                    if (askManageMedia) {
+                        ManageMediaDialog(
+                            onGrant = {
+                                askManageMedia = false
+                                SystemTrash.requestPermission()
+                            },
+                            onSkip = { askManageMedia = false },
+                            onDismissRequest = { askManageMedia = false }
+                        )
                     }
 
                     JumpToPathDialog(

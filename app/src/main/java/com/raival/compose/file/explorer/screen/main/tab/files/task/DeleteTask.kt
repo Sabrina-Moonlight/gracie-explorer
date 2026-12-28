@@ -10,13 +10,6 @@ import com.raival.compose.file.explorer.screen.main.tab.files.holder.LocalFileHo
 import com.raival.compose.file.explorer.screen.main.tab.files.holder.ZipFileHolder
 import com.raival.compose.file.explorer.screen.main.tab.files.misc.FileMimeType.apkFileType
 import com.reandroid.archive.ZipAlign
-import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 
 class DeleteTask(
     val sourceContent: List<ContentHolder>
@@ -159,6 +152,17 @@ class DeleteTask(
     }
 
     private suspend fun handleLocalFileDeletion() {
+        // Every file and folder counts, so deleting one big folder moves the bar too
+        progressMonitor.apply {
+            processName = globalClass.resources.getString(R.string.counting_files)
+            progress = -1f
+        }
+        val total = pendingContent
+            .filter { it.status == TaskContentStatus.PENDING }
+            .sumOf { (it.source as LocalFileHolder).file.walkTopDown().count() }
+        var deleted = 0
+        progressMonitor.processName = globalClass.getString(R.string.deleting)
+
         pendingContent.forEachIndexed { index, itemToDelete ->
             if (aborted) {
                 markAsAborted()
@@ -166,17 +170,20 @@ class DeleteTask(
             }
 
             if (itemToDelete.status == TaskContentStatus.PENDING) {
-                val progressPercent = 0.1f + (0.8f * (index.toFloat() / pendingContent.size))
-
                 progressMonitor.apply {
                     contentName = itemToDelete.source.displayName
                     remainingContent = pendingContent.size - (index + 1)
-                    progress = progressPercent
                 }
 
                 try {
                     val localFile = itemToDelete.source as LocalFileHolder
-                    if (localFile.file.deleteRecursively()) {
+                    val removed = localFile.file.deleteWithProgress { file ->
+                        deleted++
+                        progressMonitor.contentName = file.name
+                        progressMonitor.progress =
+                            (deleted.toFloat() / total.coerceAtLeast(1)).coerceAtMost(1f)
+                    }
+                    if (removed) {
                         itemToDelete.status = TaskContentStatus.SUCCESS
                     } else {
                         throw Exception(globalClass.getString(R.string.failed_to_delete_file))
@@ -195,10 +202,9 @@ class DeleteTask(
         }
     }
 
-    private suspend fun handleZipFileDeletion() {
-        val zipFileHolder = sourceContent.first() as ZipFileHolder
-        val sourceZipFile = zipFileHolder.zipTree.source.file
-        var tempFile: File? = null
+    private fun handleZipFileDeletion() {
+        val sourceZipFile = (sourceContent.first() as ZipFileHolder).zipTree.source.file
+        val items = pendingContent.filter { it.status == TaskContentStatus.PENDING }
 
         try {
             // Check abortion before processing
@@ -209,133 +215,26 @@ class DeleteTask(
 
             progressMonitor.apply {
                 processName = globalClass.getString(R.string.updating)
-                progress = 0.15f
+                progress = -1f
             }
 
-            // Create temp file for safe operations
-            tempFile = File(sourceZipFile.parent, "${sourceZipFile.nameWithoutExtension}_temp.zip")
-
-            // Create a set of paths to delete
-            val pathsToDelete = mutableSetOf<String>()
-            val foldersToDelete = mutableSetOf<String>()
-
-            pendingContent.filter { it.status == TaskContentStatus.PENDING }.forEach { item ->
-                val zipHolder = item.source as ZipFileHolder
-                val pathToDelete = zipHolder.uniquePath
-                pathsToDelete.add(pathToDelete)
-
-                if (zipHolder.isFolder) {
-                    foldersToDelete.add(pathToDelete)
-                }
+            // What stays is copied as it is, without compressing it again
+            removeZipEntries(
+                zip = sourceZipFile,
+                targets = items.map { it.source.uniquePath to it.source.isFolder },
+                isCancelled = { aborted }
+            ) { fraction, name ->
+                progressMonitor.contentName = name
+                progressMonitor.progress = 0.9f * fraction
             }
 
-            progressMonitor.apply {
-                progress = 0.2f
-            }
-
-            // Process the zip file
-            ZipFile(sourceZipFile).use { sourceZip ->
-                ZipOutputStream(FileOutputStream(tempFile)).use { zipOut ->
-                    val entries = sourceZip.entries().toList()
-                    var processedCount = 0
-
-                    entries.forEach { entry ->
-                        if (aborted) {
-                            markAsAborted()
-                            return
-                        }
-
-                        val entryPath = entry.name.removeSuffix("/")
-                        var shouldDelete = false
-
-                        // Check if this entry should be deleted
-                        if (pathsToDelete.contains(entryPath)) {
-                            shouldDelete = true
-                        } else {
-                            // Check if this entry is inside a folder being deleted
-                            for (folderPath in foldersToDelete) {
-                                if (entryPath.startsWith("$folderPath/")) {
-                                    shouldDelete = true
-                                    break
-                                }
-                            }
-                        }
-
-                        if (!shouldDelete) {
-                            // Copy the entry to the new zip
-                            val newEntry = ZipEntry(entry.name).apply {
-                                time = entry.time
-                                if (!entry.isDirectory) {
-                                    method = entry.method
-                                    if (entry.method == ZipEntry.STORED) {
-                                        size = entry.size
-                                        crc = entry.crc
-                                    }
-                                }
-                            }
-
-                            zipOut.putNextEntry(newEntry)
-
-                            if (!entry.isDirectory) {
-                                sourceZip.getInputStream(entry).use { inputStream ->
-                                    inputStream.copyTo(zipOut)
-                                }
-                            }
-
-                            zipOut.closeEntry()
-                        } else {
-                            // Mark corresponding pending items as successful
-                            pendingContent.find {
-                                (it.source as ZipFileHolder).uniquePath == entryPath
-                            }?.status = TaskContentStatus.SUCCESS
-                        }
-
-                        processedCount++
-                        val progressPercent =
-                            0.2f + (0.7f * (processedCount.toFloat() / entries.size))
-
-                        progressMonitor.apply {
-                            contentName = entry.name
-                            progress = progressPercent
-                        }
-                    }
-                }
-            }
-
-            // Check abortion before finalizing
+            items.forEach { it.status = TaskContentStatus.SUCCESS }
+        } catch (e: Exception) {
+            // Stopping throws too, and leaves the original zip untouched
             if (aborted) {
                 markAsAborted()
                 return
             }
-
-            progressMonitor.apply {
-                progress = 0.9f
-                processName = globalClass.getString(R.string.finalizing)
-            }
-
-            // Replace the original file with the modified one
-            // Replace in one step: never delete the original before the new file is in place
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    sourceZipFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            } catch (_: Exception) {
-                throw Exception(globalClass.getString(R.string.failed_to_replace_original_zip_file))
-            }
-
-            tempFile = null // Successfully renamed, don't delete in finally
-
-            // Mark any remaining pending items as successful (for virtual folders)
-            pendingContent.filter { it.status == TaskContentStatus.PENDING }.forEach { item ->
-                val zipHolder = item.source as ZipFileHolder
-                if (zipHolder.isFolder) {
-                    item.status = TaskContentStatus.SUCCESS
-                }
-            }
-
-        } catch (e: Exception) {
             logger.logError(e)
             markAsFailed(
                 globalClass.resources.getString(
@@ -343,9 +242,6 @@ class DeleteTask(
                     e.message ?: emptyString
                 )
             )
-        } finally {
-            // Clean up temp file if it still exists
-            tempFile?.delete()
         }
     }
 

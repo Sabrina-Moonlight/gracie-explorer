@@ -420,4 +420,7 @@
     <string name="close_tab_on_back_nav">Back navigation to close tabs</string>
     <string name="remember_last_session">Remember last session</string>
     <string name="confirm_before_exit">Confirm before exiting the app</string>
+    <string name="manage_media_title">Trash permission</string>
+    <string name="manage_media_message">To send photos and videos to the system trash without asking every time, allow this app to manage media.</string>
+    <string name="not_now">Not now</string>
 </resources>
