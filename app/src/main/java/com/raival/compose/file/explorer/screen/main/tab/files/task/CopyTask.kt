@@ -20,6 +20,7 @@ import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -300,6 +301,12 @@ class CopyTask(
         if (totalBytes > 0) progressMonitor.progress = byteFraction()
     }
 
+    // For copies that can be cut mid-file (the unfinished file is thrown away)
+    private fun addBytesUnlessStopped(count: Long) {
+        if (aborted) throw IOException("Stopped")
+        addBytes(count)
+    }
+
     private fun finishItem(size: Long) {
         doneBytes = itemStartBytes + size
         if (totalBytes > 0) progressMonitor.progress = byteFraction()
@@ -462,16 +469,18 @@ class CopyTask(
 
             when (item.status) {
                 TaskContentStatus.PENDING, TaskContentStatus.REPLACE -> {
-                    item.status = if (copyLocalFile(
-                            sourceFile,
-                            destinationFile,
-                            item.status == TaskContentStatus.REPLACE
-                        )
-                    ) {
-                        TaskContentStatus.SUCCESS
-                    } else {
-                        TaskContentStatus.FAILED
+                    val copied = copyLocalFile(
+                        sourceFile,
+                        destinationFile,
+                        item.status == TaskContentStatus.REPLACE
+                    )
+                    // Stopped mid-file: it keeps its status, to be done again on resume
+                    if (!copied && aborted) {
+                        progressMonitor.status = TaskStatus.PAUSED
+                        return
                     }
+                    item.status =
+                        if (copied) TaskContentStatus.SUCCESS else TaskContentStatus.FAILED
                 }
 
                 else -> { /* Already handled */
@@ -488,7 +497,7 @@ class CopyTask(
                 if (deleteSourceFiles) {
                     if (!canPerformAtomicFileMove) {
                         // Fallback to copy only - deletion will be handled by performSourceDeletion()
-                        source.copyWithProgress(destination, overwrite, ::addBytes)
+                        source.copyWithProgress(destination, overwrite, ::addBytesUnlessStopped)
                     } else {
                         try {
                             // Try atomic move first (faster when supported)
@@ -502,12 +511,12 @@ class CopyTask(
                             )
                         } catch (_: AtomicMoveNotSupportedException) {
                             // Fallback to copy only - deletion will be handled by performSourceDeletion()
-                            source.copyWithProgress(destination, overwrite, ::addBytes)
+                            source.copyWithProgress(destination, overwrite, ::addBytesUnlessStopped)
                             canPerformAtomicFileMove = false
                         }
                     }
                 } else {
-                    source.copyWithProgress(destination, overwrite, ::addBytes)
+                    source.copyWithProgress(destination, overwrite, ::addBytesUnlessStopped)
                 }
             } else {
                 destination.mkdirs() || destination.exists()
@@ -672,12 +681,14 @@ class CopyTask(
 
                     when (item.status) {
                         TaskContentStatus.PENDING, TaskContentStatus.REPLACE -> {
+                            val extracted =
+                                extractZipEntry(sourceZip, sourceHolder, destinationFile)
+                            if (!extracted && aborted) {
+                                progressMonitor.status = TaskStatus.PAUSED
+                                return
+                            }
                             item.status =
-                                if (extractZipEntry(sourceZip, sourceHolder, destinationFile)) {
-                                    TaskContentStatus.SUCCESS
-                                } else {
-                                    TaskContentStatus.FAILED
-                                }
+                                if (extracted) TaskContentStatus.SUCCESS else TaskContentStatus.FAILED
                         }
 
                         else -> { /* Already handled */
@@ -704,8 +715,8 @@ class CopyTask(
                 destinationFile.parentFile?.mkdirs()
                 sourceZip.getInputStream(sourceZip.getFileHeader(sourceHolder.node.path))
                     .use { input ->
-                        destinationFile.outputStream().use { output ->
-                            input.copyCounting(output, ::addBytes)
+                        destinationFile.writeSafely { output ->
+                            input.copyCounting(output, ::addBytesUnlessStopped)
                         }
                     }
             } else {

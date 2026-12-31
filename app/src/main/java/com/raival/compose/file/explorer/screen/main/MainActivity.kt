@@ -53,6 +53,7 @@ import com.raival.compose.file.explorer.screen.main.tab.files.holder.LocalFileHo
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.FilesTabContentView
 import com.raival.compose.file.explorer.screen.main.tab.home.HomeTab
 import com.raival.compose.file.explorer.screen.main.tab.home.ui.HomeTabContentView
+import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskConflictDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskRunningDialog
 import com.raival.compose.file.explorer.screen.main.ui.JumpToPathDialog
 import com.raival.compose.file.explorer.screen.main.ui.SaveTextEditorFilesDialog
@@ -125,6 +126,7 @@ class MainActivity : BaseActivity() {
                     }
 
                     TaskRunningDialog()
+                    TaskConflictDialog()
 
                     // Asked on every start while missing; "not now" holds until the app is reopened
                     var askManageMedia by rememberSaveable {

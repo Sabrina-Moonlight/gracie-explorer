@@ -64,13 +64,27 @@ class CountingInputStream(input: InputStream, private val onBytes: (Long) -> Uni
 /** Like [File.copyTo] for a single file, telling how many bytes go by. Keeps the modification date. */
 fun File.copyWithProgress(target: File, overwrite: Boolean, onBytes: (Long) -> Unit) {
     if (!exists()) throw NoSuchFileException(this, reason = "The source file doesn't exist.")
-    if (target.exists()) {
-        if (!overwrite) throw FileAlreadyExistsException(this, target, "The destination file already exists.")
-        if (!target.delete()) throw IOException("Could not replace ${target.path}")
+    if (target.exists() && !overwrite) {
+        throw FileAlreadyExistsException(this, target, "The destination file already exists.")
     }
-    target.parentFile?.mkdirs()
-    inputStream().use { input -> target.outputStream().use { input.copyCounting(it, onBytes) } }
+    inputStream().use { input -> target.writeSafely { input.copyCounting(it, onBytes) } }
     target.setLastModified(lastModified())
+}
+
+/**
+ * Writes this file through a temporary one next to it: whatever was here stays untouched until
+ * the new content is complete. If [write] throws, nothing changes and no half file is left.
+ */
+fun File.writeSafely(write: (OutputStream) -> Unit) {
+    val folder = absoluteFile.parentFile ?: throw IOException("No folder for $path")
+    folder.mkdirs()
+    val temp = File.createTempFile(".copy-", ".tmp", folder)
+    try {
+        temp.outputStream().use(write)
+        if (!temp.renameTo(this)) throw IOException("Could not replace $path")
+    } finally {
+        temp.delete() // Already gone when the rename worked
+    }
 }
 
 /** Bytes held by a file, or by everything inside a folder. */

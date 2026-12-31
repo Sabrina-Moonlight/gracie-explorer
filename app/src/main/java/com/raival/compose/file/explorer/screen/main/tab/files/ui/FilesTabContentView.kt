@@ -21,7 +21,6 @@ import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.ImportPr
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.OpenWithAppListDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.RenameDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.SearchDialog
-import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskConflictDialog
 import com.raival.compose.file.explorer.screen.main.tab.files.ui.dialog.TaskPanel
 
 @Composable
@@ -129,5 +128,4 @@ fun Dialogs(tab: FilesTab) {
         onDismissRequest = { tab.toggleImportPrefsDialog(null) }
     )
 
-    TaskConflictDialog()
 }

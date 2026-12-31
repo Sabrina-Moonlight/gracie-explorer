@@ -27,9 +27,10 @@ import com.raival.compose.file.explorer.screen.main.tab.files.task.TaskContentSt
 @Composable
 fun TaskConflictDialog() {
     val interceptor = globalClass.taskManager.taskInterceptor
-    var applyToOtherConflicts by remember { mutableStateOf(interceptor.hasConflict) }
 
     if (interceptor.hasConflict) {
+        // Starts unchecked every time the dialog appears
+        var applyToOtherConflicts by remember { mutableStateOf(false) }
         Dialog(
             onDismissRequest = { },
             properties = DialogProperties(
