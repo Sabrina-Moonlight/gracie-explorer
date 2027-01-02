@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.raival.compose.file.explorer"
+    namespace = "com.gracie.explorer"
     compileSdk = 36
 
     defaultConfig {

@@ -394,7 +394,7 @@
     <string name="no_excluded_paths">هیچ مسیر مستثنی شده‌ای وجود ندارد</string>
     <string name="add_paths_to_exclude_desc">مسیر جدیدی را برای مستثنی شدن از اسکنر فایل‌های اخیر اضافه کنید</string>
     <string name="export_preferences">صادر کردن تنظیمات</string>
-    <string name="exported_prism_preferences">به /.prism/preferences.prismPrefs خروجی گرفته شد</string>
+    <string name="exported_preferences">به /.gracie/preferences.graciePrefs خروجی گرفته شد</string>
     <string name="export_preferences_desc">برای وارد کردن، فایل خروجی گرفته شده را پیدا کرده و باز کنید</string>
     <string name="invalid_preferences_file">فایل تنظیمات نامعتبر</string>
     <string name="preferences_imported_successfully">تنظیمات با موفقیت وارد شد</string>

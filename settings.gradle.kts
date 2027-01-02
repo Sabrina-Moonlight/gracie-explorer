@@ -23,5 +23,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "File Explorer"
+rootProject.name = "Gracie Explorer"
 include(":app")

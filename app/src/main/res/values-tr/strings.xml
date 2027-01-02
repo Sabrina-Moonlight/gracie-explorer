@@ -1,5 +1,4 @@
 <resources>
-    <!--Created by The Translator <https://play.google.com/store/apps/details?id=com.sunilpaulmathew.translator>-->
     <string name="app_name">Gracie\'s Explorer</string>
     <string name="root_dir">"Kök"</string>
     <string name="internal_storage">"Dahili Depolama"</string>
@@ -395,7 +394,7 @@
     <string name="no_excluded_paths">Hariç tutulan yol yok</string>
     <string name="add_paths_to_exclude_desc">Son dosya tarayıcısından hariç tutulacak yeni yol ekle</string>
     <string name="export_preferences">Tercihleri Dışa Aktar</string>
-    <string name="exported_prism_preferences">Dışa aktarıldı: /.prism/preferences.prismPrefs</string>
+    <string name="exported_preferences">Dışa aktarıldı: /.gracie/preferences.graciePrefs</string>
     <string name="export_preferences_desc">İçe aktarmak için, dışa aktarılan dosyayı bulun ve açın</string>
     <string name="invalid_preferences_file">Geçersiz tercih dosyası</string>
     <string name="preferences_imported_successfully">Tercihler başarıyla içe aktarıldı</string>

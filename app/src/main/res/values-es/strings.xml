@@ -394,7 +394,7 @@
     <string name="no_excluded_paths">No hay rutas excluidas</string>
     <string name="add_paths_to_exclude_desc">Agregar nueva ruta a excluir del escaneo de archivos recientes</string>
     <string name="export_preferences">Exportar preferencias</string>
-    <string name="exported_prism_preferences">Exportado a /.prism/preferences.prismPrefs</string>
+    <string name="exported_preferences">Exportado a /.gracie/preferences.graciePrefs</string>
     <string name="export_preferences_desc">Para importar, ubique y abra el archivo exportado</string>
     <string name="invalid_preferences_file">Archivo de preferencias inválido</string>
     <string name="preferences_imported_successfully">Preferencias importadas con éxito</string>

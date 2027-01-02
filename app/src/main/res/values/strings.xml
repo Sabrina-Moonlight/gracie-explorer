@@ -394,7 +394,7 @@
     <string name="no_excluded_paths">No excluded paths</string>
     <string name="add_paths_to_exclude_desc">Add new path to be excluded from the recent file scanner</string>
     <string name="export_preferences">Export preferences</string>
-    <string name="exported_prism_preferences">Exported to /.prism/preferences.prismPrefs</string>
+    <string name="exported_preferences">Exported to /.gracie/preferences.graciePrefs</string>
     <string name="export_preferences_desc">To import, locate and open the exported file</string>
     <string name="invalid_preferences_file">Invalid preferences file</string>
     <string name="preferences_imported_successfully">Preferences imported successfully</string>
